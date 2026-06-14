@@ -5,7 +5,11 @@ import {
     STOP_RECORDING,
     CANCEL_RECORDING,
     UPDATE_RECORDING,
+    UPLOAD_RECORDING,
+    RECORDING_ERROR,
 } from './action_types';
+import {RecordingErrorPhase} from './constants';
+import {recordingError as getRecordingError} from './selectors';
 
 let Client = null;
 
@@ -21,44 +25,99 @@ const closeRecordingModal = () => (dispatch) => {
     });
 };
 
+// Turn a thrown error into a user-readable message. The most common cause is a
+// denied microphone permission, which surfaces as a DOMException with a known name.
+const describeError = (phase, error) => {
+    let reason;
+    if (error && (error.name === 'NotAllowedError' || error.name === 'SecurityError')) {
+        reason = 'Microphone access was denied. Please allow microphone access and try again.';
+    } else if (error && (error.name === 'NotFoundError' || error.name === 'NotReadableError')) {
+        reason = 'No microphone is available. Please check your audio input device.';
+    } else {
+        reason = (error && error.message) || 'An unexpected error occurred.';
+    }
+
+    if (phase === RecordingErrorPhase.START) {
+        return `Could not start recording. ${reason}`;
+    }
+    return `Could not send the voice message. ${reason}`;
+};
+
+const failRecording = (phase, error) => (dispatch) => {
+    dispatch({
+        type: RECORDING_ERROR,
+        error: {
+            phase,
+            message: describeError(phase, error),
+        },
+    });
+};
+
 export const cancelRecording = () => (dispatch) => {
-    // console.log('cancel recording');
     dispatch({
         type: CANCEL_RECORDING,
     });
-    Client.cancelRecording();
+    if (Client) {
+        // The recorder may already be stopped (e.g. cancel after an upload error);
+        // swallow that so cancel always closes the modal cleanly.
+        Client.cancelRecording().catch(() => null);
+    }
     closeRecordingModal()(dispatch);
 };
 
 export const sendRecording = (channelId, rootId) => (dispatch) => {
-    // console.log('send recording');
+    if (!Client) {
+        return Promise.resolve();
+    }
+
+    // Keep the modal open and show an uploading state until the request settles.
     dispatch({
-        type: STOP_RECORDING,
+        type: UPLOAD_RECORDING,
     });
-    Client.sendRecording(channelId, rootId).then(() => {
-        // console.log('DONE');
+
+    return Client.sendRecording(channelId, rootId).then(() => {
+        dispatch({
+            type: STOP_RECORDING,
+        });
+        closeRecordingModal()(dispatch);
+    }).catch((err) => {
+        // The blob is retained in the client, so the user can retry without re-recording.
+        failRecording(RecordingErrorPhase.SEND, err)(dispatch);
     });
-    closeRecordingModal()(dispatch);
 };
 
 export const recordVoiceMessage = (channelId, rootId, client) => (dispatch) => {
-    // console.log('recordVoiceMessage');
-    openRecordingModal()(dispatch);
-
     if (client) {
         Client = client;
     }
+    if (!Client) {
+        return;
+    }
 
-    client.startRecording(channelId, rootId).then(() => {
-        dispatch({
-            type: START_RECORDING,
-        });
+    openRecordingModal()(dispatch);
+    dispatch({
+        type: START_RECORDING,
     });
-    client.on('update', (duration) => {
-        // console.log(duration);
+
+    Client.on('update', (duration) => {
         dispatch({
             type: UPDATE_RECORDING,
             duration,
         });
     });
+
+    Client.startRecording(channelId, rootId).catch((err) => {
+        failRecording(RecordingErrorPhase.START, err)(dispatch);
+    });
+};
+
+// Re-runs whichever step failed: a failed send reuses the retained recording,
+// a failed start asks for the microphone again.
+export const retryRecording = (channelId, rootId) => (dispatch, getState) => {
+    const error = getRecordingError(getState());
+
+    if (error && error.phase === RecordingErrorPhase.SEND) {
+        return sendRecording(channelId, rootId)(dispatch);
+    }
+    return recordVoiceMessage(channelId, rootId)(dispatch, getState);
 };

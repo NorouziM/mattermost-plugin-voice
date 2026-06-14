@@ -1,5 +1,5 @@
-import {cancelRecording, sendRecording} from 'actions';
-import {isRecordingModalVisible, recordingDuration} from 'selectors';
+import {cancelRecording, sendRecording, retryRecording} from 'actions';
+import {isRecordingModalVisible, recordingDuration, recordingStatus, recordingError} from 'selectors';
 
 import Root from './root';
 
@@ -10,6 +10,8 @@ const mapStateToProps = (state) => {
     return {
         visible: isRecordingModalVisible(state),
         duration: recordingDuration(state),
+        status: recordingStatus(state),
+        error: recordingError(state),
         channelId: state.entities.channels.currentChannelId,
         rootId: state.views.rhs.selectedPostId,
     };
@@ -18,6 +20,7 @@ const mapStateToProps = (state) => {
 const mapDispatchToProps = (dispatch) => bindActionCreators({
     cancel: cancelRecording,
     send: sendRecording,
+    retry: retryRecording,
 }, dispatch);
 
 export default connect(mapStateToProps, mapDispatchToProps)(Root);

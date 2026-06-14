@@ -7,3 +7,5 @@ export const STOP_RECORDING = pluginId + '_stop_recording';
 export const UPDATE_RECORDING = pluginId + '_update_recording';
 export const CANCEL_RECORDING = pluginId + '_cancel_recording';
 export const SEND_RECORDING = pluginId + '_send_recording';
+export const UPLOAD_RECORDING = pluginId + '_upload_recording';
+export const RECORDING_ERROR = pluginId + '_recording_error';

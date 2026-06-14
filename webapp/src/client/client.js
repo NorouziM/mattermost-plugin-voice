@@ -9,59 +9,75 @@ export default class Client {
     constructor() {
         this._onUpdate = null;
         this.timerID = null;
+        this._recording = null;
+        this._ready = null;
         this.recorder = new Recorder({
             workerURL: `${getPluginURL()}/public/recorder.worker.js`,
         });
-        request.get(`${getPluginURL()}/config`).accept('application/json').then((res) => {
-            this.recorder.init({
-                maxDuration: parseInt(res.body.VoiceMaxDuration, 10),
-                bitRate: parseInt(res.body.VoiceAudioBitrate, 10),
-            }).then(() => {
-                // console.log('client: recorder initialized');
-            });
-        });
         this.recorder.on('maxduration', () => {
-            if (this.timerID) {
-                clearInterval(this.timerID);
-            }
+            this._clearTimer();
             this.recorder.stop().then((recording) => {
                 this._recording = recording;
                 if (this._onUpdate) {
                     this._onUpdate(0);
                 }
-            });
+            }).catch(() => null);
         });
+    }
+
+    // Fetches config and initializes the recorder, memoizing the promise so the
+    // recorder is initialized at most once. If init fails (e.g. the /config call
+    // fails), the cached promise is cleared so the next start can retry instead of
+    // permanently surfacing "Recorder is not initialized".
+    _ensureReady() {
+        if (!this._ready) {
+            this._ready = request.get(`${getPluginURL()}/config`).
+                accept('application/json').
+                then((res) => this.recorder.init({
+                    maxDuration: parseInt(res.body.VoiceMaxDuration, 10),
+                    bitRate: parseInt(res.body.VoiceAudioBitrate, 10),
+                })).
+                catch((err) => {
+                    this._ready = null;
+                    throw err;
+                });
+        }
+        return this._ready;
+    }
+
+    _clearTimer() {
+        if (this.timerID) {
+            clearInterval(this.timerID);
+            this.timerID = null;
+        }
     }
 
     startRecording(channelId, rootId) {
-        // console.log('client: start recording');
         this.channelId = channelId || null;
         this.rootId = rootId || null;
         this._recording = null;
-        return this.recorder.start().then(() => {
-            this.timerID = setInterval(() => {
-                if (this._onUpdate && this.recorder.startTime) {
-                    this._onUpdate(new Date().getTime() - this.recorder.startTime);
-                }
-            }, 200);
-        });
+        return this._ensureReady().
+            then(() => this.recorder.start()).
+            then(() => {
+                this._clearTimer();
+                this.timerID = setInterval(() => {
+                    if (this._onUpdate && this.recorder.startTime) {
+                        this._onUpdate(new Date().getTime() - this.recorder.startTime);
+                    }
+                }, 200);
+            });
     }
 
     stopRecording() {
-        // console.log('client: stop recording');
-        if (this.timerID) {
-            clearInterval(this.timerID);
-        }
+        this._clearTimer();
         this._onUpdate = null;
         return this.recorder.stop();
     }
 
     cancelRecording() {
-        // console.log('client: cancel recording');
-        if (this.timerID) {
-            clearInterval(this.timerID);
-        }
+        this._clearTimer();
         this._onUpdate = null;
+        this._recording = null;
         return this.recorder.cancel();
     }
 
@@ -92,26 +108,27 @@ export default class Client {
     }
 
     sendRecording(channelId, rootId) {
+        this._clearTimer();
+
         if (!this.channelId && !channelId) {
             return Promise.reject(new Error('channel id is required'));
         }
         const cId = this.channelId ? this.channelId : channelId;
         const rId = !this.channelId && rootId ? rootId : this.rootId;
-        // console.log('client: send recording');
-        if (this._recording) {
-            return this._sendRecording({
-                channelId: cId,
-                rootId: rId,
-                recording: this._recording,
+
+        // Capture the recording once and retain it, so a failed upload can be
+        // retried without re-recording (and without calling recorder.stop twice).
+        const ensureRecording = this._recording ? Promise.resolve(this._recording) :
+            this.recorder.stop().then((recording) => {
+                this._recording = recording;
+                return recording;
             });
-        }
-        return this.recorder.stop().then((res) => {
-            return this._sendRecording({
-                channelId: cId,
-                rootId: rId,
-                recording: res,
-            });
-        });
+
+        return ensureRecording.then((recording) => this._sendRecording({
+            channelId: cId,
+            rootId: rId,
+            recording,
+        }));
     }
 
     on(type, cb) {

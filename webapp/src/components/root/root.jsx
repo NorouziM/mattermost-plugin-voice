@@ -1,5 +1,7 @@
 import {changeOpacity} from 'mattermost-redux/utils/theme_utils';
 
+import {RecordingStatus} from '../../constants';
+
 import './root.css';
 
 const React = window.React;
@@ -19,10 +21,16 @@ export default class Root extends React.Component {
     static propTypes = {
         visible: PropTypes.bool.isRequired,
         duration: PropTypes.number.isRequired,
+        status: PropTypes.string.isRequired,
+        error: PropTypes.shape({
+            phase: PropTypes.string,
+            message: PropTypes.string,
+        }),
         channelId: PropTypes.string.isRequired,
         rootId: PropTypes.string,
         cancel: PropTypes.func.isRequired,
         send: PropTypes.func.isRequired,
+        retry: PropTypes.func.isRequired,
         theme: PropTypes.object.isRequired,
     }
 
@@ -40,32 +48,88 @@ export default class Root extends React.Component {
         this.props.send(this.props.channelId, this.props.rootId);
     }
 
+    retry = () => {
+        this.props.retry(this.props.channelId, this.props.rootId);
+    }
+
+    renderRecording(style) {
+        return (
+            <div style={style.rec}>
+                <span className='voice-recording-icon'>
+                    <i
+                        className='icon fa fa-microphone'
+                        style={style.icon}
+                    />
+                </span>
+                <span style={style.duration}>{this.getDuration()}</span>
+                <button
+                    className='voice-recording-button'
+                    onClick={this.props.cancel}
+                    style={style.button}
+                >{'Cancel'}</button>
+                <button
+                    className='voice-recording-button'
+                    onClick={this.send}
+                    style={style.button}
+                >{'Send'}</button>
+            </div>
+        );
+    }
+
+    renderUploading(style) {
+        return (
+            <div style={style.rec}>
+                <i
+                    className='icon fa fa-spinner fa-spin'
+                    style={style.icon}
+                />
+                <span style={style.duration}>{'Sending…'}</span>
+            </div>
+        );
+    }
+
+    renderError(style) {
+        const message = (this.props.error && this.props.error.message) ||
+            'Something went wrong.';
+        return (
+            <div style={style.rec}>
+                <i
+                    className='icon fa fa-exclamation-triangle'
+                    style={style.errorIcon}
+                />
+                <span style={style.errorText}>{message}</span>
+                <button
+                    className='voice-recording-button'
+                    onClick={this.props.cancel}
+                    style={style.button}
+                >{'Cancel'}</button>
+                <button
+                    className='voice-recording-button'
+                    onClick={this.retry}
+                    style={style.button}
+                >{'Retry'}</button>
+            </div>
+        );
+    }
+
     render() {
         if (!this.props.visible) {
             return null;
         }
         const style = getStyle(this.props.theme);
+
+        let content;
+        if (this.props.status === RecordingStatus.UPLOADING) {
+            content = this.renderUploading(style);
+        } else if (this.props.status === RecordingStatus.ERROR) {
+            content = this.renderError(style);
+        } else {
+            content = this.renderRecording(style);
+        }
+
         return (
             <div style={style.root}>
-                <div style={style.rec}>
-                    <span className='voice-recording-icon'>
-                        <i
-                            className='icon fa fa-microphone'
-                            style={style.icon}
-                        />
-                    </span>
-                    <span style={style.duration}>{this.getDuration()}</span>
-                    <button
-                        className='voice-recording-button'
-                        onClick={this.props.cancel}
-                        style={style.button}
-                    >{'Cancel'}</button>
-                    <button
-                        className='voice-recording-button'
-                        onClick={this.send}
-                        style={style.button}
-                    >{'Send'}</button>
-                </div>
+                {content}
             </div>
         );
     }
@@ -85,6 +149,9 @@ const getStyle = (theme) => ({
         backgroundColor: 'rgba(0, 0, 0, 0.5)',
     },
     rec: {
+        display: 'flex',
+        alignItems: 'center',
+        maxWidth: '90%',
         padding: '0.5em',
         backgroundColor: theme.centerChannelBg,
         color: theme.centerChannelColor,
@@ -97,12 +164,21 @@ const getStyle = (theme) => ({
         border: 'none',
         outline: 'inherit',
         padding: '0.5em',
+        cursor: 'pointer',
     },
     icon: {
         color: 'red',
         padding: '0.5em',
     },
+    errorIcon: {
+        color: theme.dndIndicator || theme.errorTextColor || 'red',
+        padding: '0.5em',
+    },
     duration: {
         padding: '0.5em',
+    },
+    errorText: {
+        padding: '0.5em',
+        fontSize: '0.8em',
     },
 });
